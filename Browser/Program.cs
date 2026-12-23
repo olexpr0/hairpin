@@ -15,13 +15,16 @@ public static partial class Engine
 
     public static void Main() { }
 
-    /// <summary>Builds a road and a fresh population. Returns the centreline, or nothing if the drawing is unusable.</summary>
+    /// <summary>
+    /// Builds a road and a population, either descended from the trained network
+    /// or knowing nothing. Returns the centreline, or nothing if the drawing is unusable.
+    /// </summary>
     [JSExport]
-    public static double[] Load(double[] points)
+    public static double[] Load(double[] points, bool trained)
     {
         if (Track.FromDrawing(points) is not { } made) return [];
         track = made;
-        evolution = new Evolution(made, Random.Shared);
+        evolution = new Evolution(made, Random.Shared, trained ? Trained.Genes : null);
         race = null;
         return [.. made.X.SelectMany((x, i) => new[] { x, made.Y[i] })];
     }
@@ -45,13 +48,13 @@ public static partial class Engine
     [JSExport]
     public static double[] Genes() => evolution is { } e ? e.Drivers[e.Leader].Brain.Genes : [];
 
-    /// <summary>False until something has learned to finish.</summary>
+    /// <summary>The rival's time in seconds, then its weights. Nothing until something has learned to finish.</summary>
     [JSExport]
-    public static bool StartRace()
+    public static double[] StartRace()
     {
-        if (track is null || evolution?.Champion is not { } champion) return false;
+        if (track is null || evolution?.Champion is not { } champion) return [];
         race = new Race(track, champion);
-        return true;
+        return [(double)evolution.ChampionSteps / Car.Hz, .. champion];
     }
 
     [JSExport]

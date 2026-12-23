@@ -21,10 +21,10 @@ try {
   let genes = []
 
   const handle = {
-    load: ({ points }) => {
+    load: ({ points, trained }) => {
       shown = ''
-      const road = Engine.Load(points)
-      return { road: road.length ? road : null }
+      const road = Engine.Load(points, trained)
+      return { road: road.length ? road : null, trained }
     },
     train: ({ steps }) => {
       const v = Engine.Train(steps)
@@ -37,7 +37,10 @@ try {
       const at = 5 + INPUTS + HIDDEN + OUTPUTS
       return { generation, alive, furthest, best, leader, brain: brainAt(v, 5), genes, cars: v.slice(at) }
     },
-    race: () => ({ started: Engine.StartRace() }),
+    race: () => {
+      const [best, ...genes] = Engine.StartRace()
+      return { best: best ?? 0, genes }
+    },
     drive: ({ steps, steer, throttle }) => {
       const v = Engine.Drive(steps, steer, throttle)
       return {
