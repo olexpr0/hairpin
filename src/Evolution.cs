@@ -32,12 +32,31 @@ public sealed class Evolution
     /// <summary>Furthest anyone has got, 0..1 of the race.</summary>
     public double Furthest { get; private set; }
 
-    public Evolution(Track track, Random random)
+    /// <param name="start">A trained genome to begin from; without one, everybody starts out knowing nothing.</param>
+    public Evolution(Track track, Random random, double[]? start = null)
     {
         this.track = track;
         this.random = random;
-        Drivers = Enumerable.Range(0, Population).Select(_ => new Driver(track, RandomGenes())).ToArray();
+        Drivers = Enumerable.Range(0, Population)
+            .Select(i => new Driver(track, start is null ? RandomGenes() : i == 0 ? start : Child(start, start, 0.2))).ToArray();
+        if (start is not null && Solo(track, start).steps is > 0 and var steps) (Champion, ChampionSteps) = (start, steps);
         Begin();
+    }
+
+    /// <summary>One genome alone on the road: its finish time in steps (0 if it never gets there) and how far it got, 0..1.</summary>
+    public static (int steps, double progress) Solo(Track track, double[] genes)
+    {
+        var driver = new Driver(track, genes);
+        int goal = Laps * track.Count, checkpoint = 0;
+        for (int step = 1; ; step++)
+        {
+            driver.Step();
+            int progress = driver.Car.Progress;
+            if (progress >= goal) return (step, 1);
+            bool stalled = step % StallWindow == 0 && progress - checkpoint < StallSamples;
+            if (step % StallWindow == 0) checkpoint = progress;
+            if (!driver.Car.OnRoad || stalled) return (0, Max(0, (double)progress / goal));
+        }
     }
 
     public int Goal => Laps * track.Count;
