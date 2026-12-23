@@ -59,6 +59,24 @@ foreach (var (name, points) in tracks)
     Check(runs.All(r => r.generation > 0), $"{name}: a seed never finished, furthest {runs.Min(r => r.furthest):0.00}");
 }
 
+// The trained network drives the opening track at sight, at a pace a person can beat, and nearly any other road.
+// Where it cannot, a little practice has to be enough: somebody is waiting for the race.
+Check(Trained.Genes.Length == Driver.Genes, "trained genome fits the network");
+double opening = Evolution.Solo(Track.FromDrawing(tracks["hairpin"])!, Trained.Genes).steps / (double)Car.Hz;
+Check(opening is > 17 and < 25, $"opening track in {opening:0.0}s");
+var practice = Drawings.Tracks(new Random(99)).Take(400).ToArray().AsParallel().Select((track, i) =>
+{
+    var evolution = new Evolution(track, new Random(i), Trained.Genes);
+    int steps = 0;
+    for (; evolution.Champion is null && steps < 120 * Car.Hz; steps++) evolution.Step();
+    return evolution.Champion is null ? double.PositiveInfinity : steps / (double)Car.Hz;
+}).Order().ToArray();
+int atSight = practice.Count(s => s == 0);
+Console.WriteLine($"trained       opening track {opening:0.0}s, drives {atSight}/{practice.Length} unseen tracks at sight, "
+    + $"practice on the rest: median {practice[atSight..].ElementAtOrDefault((practice.Length - atSight) / 2):0}s, worst {practice[^1]:0}s of driving");
+Check(atSight >= 0.9 * practice.Length, "trained network needs practice too often");
+Check(practice.Count(double.IsFinite) >= 0.99 * practice.Length, "practice does not help");
+
 // People get grass and a tow back, never a dead car.
 var oval = Track.FromDrawing(tracks["oval"])!;
 var flatOut = new Race(oval, new double[Driver.Genes]);
