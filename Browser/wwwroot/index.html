@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Hairpin</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0 auto; max-width: 1000px; padding: 24px 16px; background: #0b0d14; color: #cfe0ff; font: 16px/1.5 system-ui, sans-serif }
+  canvas { display: block; width: 100%; background: #10131d; border-radius: 12px; touch-action: none; cursor: crosshair }
+  button { font: inherit; padding: 6px 14px; margin: 12px 6px 0 0 }
+</style>
+<h1>Hairpin</h1>
+<p id="status" role="status">Loading the engine…</p>
+<canvas width="1000" height="560" aria-label="Track. Draw a closed loop to make a new one."></canvas>
+<button id="race" disabled>Race the trained network</button>
+<button id="learn" disabled>Learn from nothing</button>
+<p>Draw a loop on the canvas for a new track. Race with the arrow keys.</p>
+<script type="module">
+  // The smallest page that uses all of worker.js: one request at a time, asked for from the animation frame.
+  const ROAD = 64, HZ = 60, WARP = 8
+  const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d')
+  const [status, race, learn] = ['status', 'race', 'learn'].map((id) => document.getElementById(id))
+  const worker = new Worker('worker.js', { type: 'module' })
+  const keys = new Set()
+  let points = [120, 300, 130, 130, 300, 80, 470, 110, 500, 230, 560, 300, 640, 230, 670, 100, 830, 80, 910, 190, 880, 330, 760, 390, 860, 480, 700, 500, 480, 470, 400, 370, 300, 330, 260, 440, 160, 460]
+  let road = [], stroke = null, drawn = null
+  let mode = 'idle' // idle, train or drive
+  let wantsRace = false, last = 0, loading = 0
+
+  const load = (track, trained) => {
+    mode = 'idle'
+    wantsRace = trained
+    drawn = track
+    loading++
+    worker.postMessage({ type: 'load', points: track, trained })
+  }
+
+  // Asks for as many steps as the time since the last answer is worth.
+  const next = () => requestAnimationFrame((now) => {
+    if (mode === 'idle') return
+    const steps = Math.min(6, Math.max(1, Math.round(((now - last) * HZ) / 1000)))
+    last = now
+    if (mode === 'train') worker.postMessage({ type: 'train', steps: steps * WARP })
+    else worker.postMessage({
+      type: 'drive', steps,
+      steer: keys.has('ArrowRight') - keys.has('ArrowLeft'),
+      throttle: keys.has('ArrowDown') ? -1 : +keys.has('ArrowUp'),
+    })
+  })
+
+  const answer = {
+    ready: () => load(points, true),
+    failed: () => { mode = 'idle'; status.textContent = 'The engine failed. The console has the reason.' },
+    load: (a) => {
+      if (!a.road) { paint(); status.textContent = 'No road fits that drawing. Try a longer, rounder loop.'; return }
+      const first = !road.length
+      points = drawn
+      road = a.road
+      race.disabled = learn.disabled = false
+      if (first) { paint(); status.textContent = 'Ready. Two laps, first one home wins.'; return }
+      mode = wantsRace ? 'idle' : 'train'
+      if (wantsRace) worker.postMessage({ type: 'race' })
+      else next()
+    },
+    race: (a) => {
+      // Nothing can finish this track yet, so it practises first.
+      mode = a.best ? 'drive' : 'train'
+      next()
+    },
+    train: (a) => {
+      if (mode !== 'train') return
+      paint()
+      for (let i = 0; i < a.cars.length; i += 4) car(a.cars[i], a.cars[i + 1], a.cars[i + 2], a.cars[i + 3] ? '#cfe0ff66' : '#ff8a5c33')
+      car(...a.cars.slice(a.leader * 4, a.leader * 4 + 3), '#cfe0ff')
+      status.textContent = `Generation ${a.generation}, ${a.alive} still driving, ` + (a.best ? `best race ${a.best.toFixed(1)} s` : `furthest ${Math.round(a.furthest * 100)}%`)
+      if (wantsRace && a.best) worker.postMessage({ type: 'race' })
+      else next()
+    },
+    drive: ({ time, me, rival }) => {
+      if (mode !== 'drive') return
+      paint()
+      car(rival.x, rival.y, rival.heading, '#37c6da')
+      car(me.x, me.y, me.heading, '#ff8a5c')
+      status.textContent = `${time.toFixed(1)} s. You ${Math.round(me.progress * 100)}%, network ${Math.round(rival.progress * 100)}%`
+      if (!me.finished) return next()
+      mode = 'idle'
+      status.textContent = rival.finished && rival.finished <= me.finished
+        ? `The network won, ${rival.finished.toFixed(2)} s to your ${me.finished.toFixed(2)} s.`
+        : `You won in ${me.finished.toFixed(2)} s.`
+    },
+  }
+  worker.onmessage = ({ data }) => {
+    if (data.type === 'load') loading--
+    // While a new track is on its way, answers about the old one are stale.
+    if (!loading || data.type === 'failed') answer[data.type](data)
+  }
+  worker.onerror = answer.failed
+
+  function line(flat, width, color, closed) {
+    ctx.beginPath()
+    for (let i = 0; i < flat.length; i += 2) ctx.lineTo(flat[i], flat[i + 1])
+    if (closed) ctx.closePath()
+    ctx.lineJoin = ctx.lineCap = 'round'
+    ctx.lineWidth = width
+    ctx.strokeStyle = color
+    ctx.stroke()
+  }
+  function paint() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    if (road.length) {
+      line(road, ROAD + 5, '#3a4768', true)
+      line(road, ROAD, '#1a2032', true)
+      const angle = Math.atan2(road[3] - road[1], road[2] - road[0]) + Math.PI / 2
+      const [dx, dy] = [Math.cos(angle) * ROAD / 2, Math.sin(angle) * ROAD / 2]
+      line([road[0] - dx, road[1] - dy, road[0] + dx, road[1] + dy], 4, '#f4f6fb', false)
+    }
+    if (stroke) line(stroke, 4, '#cfe0ff', false)
+  }
+  function car(x, y, heading, color) {
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(heading)
+    ctx.fillStyle = color
+    ctx.fillRect(-12, -7, 24, 14)
+    ctx.restore()
+  }
+
+  const at = (event) => [event.offsetX * canvas.width / canvas.clientWidth, event.offsetY * canvas.height / canvas.clientHeight]
+  canvas.onpointerdown = (event) => {
+    if (race.disabled) return
+    canvas.setPointerCapture(event.pointerId)
+    mode = 'idle'
+    stroke = at(event)
+    paint()
+  }
+  canvas.onpointermove = (event) => {
+    if (!stroke) return
+    stroke.push(...at(event))
+    paint()
+  }
+  canvas.onpointerup = canvas.onpointercancel = (event) => {
+    if (!stroke) return
+    const drawing = stroke
+    stroke = null
+    if (event.type === 'pointerup') load(drawing, true)
+    else paint()
+  }
+  race.onclick = () => { load(points, true); race.blur() }
+  learn.onclick = () => { load(points, false); learn.blur() }
+  onkeydown = (event) => {
+    if (mode !== 'drive' || !event.key.startsWith('Arrow')) return
+    event.preventDefault()
+    keys.add(event.key)
+  }
+  onkeyup = (event) => keys.delete(event.key)
+  onblur = () => keys.clear()
+</script>
+</html>

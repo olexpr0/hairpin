@@ -7,12 +7,10 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <WasmMainJSPath>worker.js</WasmMainJSPath>
     <WasmFingerprintAssets>false</WasmFingerprintAssets>
     <CompressionEnabled>false</CompressionEnabled>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/*.cs" />
-    <WasmExtraFilesToDeploy Include="worker.js" />
   </ItemGroup>
 </Project>
